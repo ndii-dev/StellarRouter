@@ -615,6 +615,40 @@ mod tests {
     }
 
     #[test]
+    fn test_get_quote_exact_overflow_boundary_at_default_fee() {
+        // Precise boundary at the *default* fee (100 bps, the fee every
+        // route gets unless overridden) — the value used almost everywhere
+        // else in this test suite. `i128::MAX / 100` is the largest
+        // `amount_in` whose `amount_in * fee_bps` does not overflow;
+        // `i128::MAX / 100 + 1` is the smallest one that does.
+        let (env, _admin, client) = setup(); // default_fee_bps = 100
+
+        let at_boundary = i128::MAX / 100;
+        let request = QuoteRequest {
+            route: String::from_str(&env, "uniswap"),
+            token_in: Address::generate(&env),
+            token_out: Address::generate(&env),
+            amount_in: at_boundary,
+        };
+        let response = client.get_quote(&request);
+        // Independently computed (not re-derived from the contract's own
+        // formula) via `i128::MAX // 100`, `(at_boundary * 100) // 10000`,
+        // etc. — not exactly 1 % (100 bps) at this amount because integer
+        // division of a non-round `at_boundary` truncates.
+        assert_eq!(response.fee_amount, 17014118346046923173168730371588410);
+        assert_eq!(response.amount_out, 1684397716258645394143704306787252647);
+        assert_eq!(response.price_impact_bps, 99);
+
+        let one_past_boundary = at_boundary + 1;
+        let overflowing_request = QuoteRequest {
+            amount_in: one_past_boundary,
+            ..request
+        };
+        let result = client.try_get_quote(&overflowing_request);
+        assert_eq!(result, Err(Ok(QuoteError::AmountOverflow)));
+    }
+
+    #[test]
     fn test_get_quotes_propagates_amount_overflow() {
         // The overflow guard must hold through the multi-route entry point
         // too, not just the single-route one.
@@ -633,6 +667,52 @@ mod tests {
             amount_in: i128::MAX,
         });
         let result = client.try_get_quotes(&requests);
+        assert_eq!(result, Err(Ok(QuoteError::AmountOverflow)));
+    }
+
+    #[test]
+    fn test_get_best_quote_propagates_amount_overflow() {
+        // Same guard, exercised through get_best_quote's entry point —
+        // documented in its `# Errors` section, so it needs its own test
+        // rather than relying on get_quotes' coverage to imply it.
+        let (env, _admin, client) = setup();
+        let mut requests = Vec::new(&env);
+        requests.push_back(QuoteRequest {
+            route: String::from_str(&env, "uniswap"),
+            token_in: Address::generate(&env),
+            token_out: Address::generate(&env),
+            amount_in: 10000,
+        });
+        requests.push_back(QuoteRequest {
+            route: String::from_str(&env, "sushiswap"),
+            token_in: Address::generate(&env),
+            token_out: Address::generate(&env),
+            amount_in: i128::MAX,
+        });
+        let result = client.try_get_best_quote(&requests);
+        assert_eq!(result, Err(Ok(QuoteError::AmountOverflow)));
+    }
+
+    #[test]
+    fn test_compare_quotes_propagates_amount_overflow() {
+        // Same guard, exercised through compare_quotes' entry point —
+        // documented in its `# Errors` section alongside
+        // InvalidPriceImpactBps, so it needs the same explicit coverage.
+        let (env, _admin, client) = setup();
+        let mut requests = Vec::new(&env);
+        requests.push_back(QuoteRequest {
+            route: String::from_str(&env, "uniswap"),
+            token_in: Address::generate(&env),
+            token_out: Address::generate(&env),
+            amount_in: 10000,
+        });
+        requests.push_back(QuoteRequest {
+            route: String::from_str(&env, "sushiswap"),
+            token_in: Address::generate(&env),
+            token_out: Address::generate(&env),
+            amount_in: i128::MAX,
+        });
+        let result = client.try_compare_quotes(&requests, &500);
         assert_eq!(result, Err(Ok(QuoteError::AmountOverflow)));
     }
 
